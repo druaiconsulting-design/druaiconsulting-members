@@ -72,7 +72,7 @@ self.addEventListener('push', (event) => {
   try { data = event.data.json() } catch { data = { title: 'DRU AI', body: event.data.text() } }
 
   event.waitUntil(
-    self.registration.showNotification(data.title || 'DRU AI Leadership Ecosystem™', {
+    self.registration.showNotification(data.title || 'DRU AI Leadership Ecosystem', {
       body:  data.body  || '',
       icon:  data.icon  || '/icon-192.png',
       badge: data.badge || '/icon-192.png',

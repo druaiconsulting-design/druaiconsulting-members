@@ -41,7 +41,7 @@ export const startHereSteps: StartHereStep[] = [
   },
   {
     step_number: 5,
-    title: 'Know your DRU AI Transformation Pathway™',
+    title: 'Know your DRU AI Transformation Pathway',
     description: 'See where you stand — Discover → Diagnose → Design → Deploy → Dominate — and how your stage advances as you invest in your growth.',
     ctaLabel: 'See the Pathway',
     ctaPath: '/frameworks',

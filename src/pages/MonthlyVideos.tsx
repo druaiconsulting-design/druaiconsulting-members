@@ -78,7 +78,7 @@ function UpgradeGate() {
           fontFamily: 'Playfair Display, serif', fontSize: 26, fontWeight: 700,
           color: '#0A2342', margin: '0 0 8px', lineHeight: 1.3,
         }}>
-          DeAnna's Leadership Lab™
+          DeAnna's Leadership Lab
         </h1>
         <div style={{ height: 1, background: 'rgba(10,35,66,0.08)', marginTop: 24 }} />
       </div>
@@ -118,7 +118,7 @@ function UpgradeGate() {
           marginBottom: 28, textAlign: 'left',
         }}>
           {[
-            "DeAnna's Leadership Lab™ monthly video",
+            "DeAnna's Leadership Lab monthly video",
             "Today's Action Challenge",
             "Daily DeAnna's Strategic Edge",
             'Bi-weekly Leadership Framework PDF Downloadable',
@@ -379,7 +379,7 @@ export default function MonthlyVideos() {
           fontFamily: 'Playfair Display, serif', fontSize: 26, fontWeight: 700,
           color: '#0A2342', margin: '0 0 8px', lineHeight: 1.3,
         }}>
-          DeAnna's Leadership Lab™
+          DeAnna's Leadership Lab
         </h1>
 
         <p style={{

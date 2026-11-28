@@ -292,7 +292,7 @@ export default function Portal() {
 
         {/* Pathway tracker */}
         <div style={{ background: "#FFFFFF", border: "1px solid #E8E4DF", borderRadius: 10, padding: "1.5rem", marginBottom: "1.5rem", boxShadow: "0 1px 4px rgba(10,35,66,0.06)" }}>
-          <p style={{ fontFamily: "'Montserrat', sans-serif", color: "#B8941F", fontSize: "0.68rem", letterSpacing: "0.12em", textTransform: "uppercase", marginBottom: "1rem" }}>Your DRU AI Transformation Pathway™</p>
+          <p style={{ fontFamily: "'Montserrat', sans-serif", color: "#B8941F", fontSize: "0.68rem", letterSpacing: "0.12em", textTransform: "uppercase", marginBottom: "1rem" }}>Your DRU AI Transformation Pathway</p>
           <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", overflowX: "auto", paddingBottom: "0.5rem" }}>
             {PATHWAY_STAGES.map((stage, i) => (
               <div key={stage} style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexShrink: 0 }}>

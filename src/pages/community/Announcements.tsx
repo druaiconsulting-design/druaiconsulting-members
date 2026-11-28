@@ -43,7 +43,7 @@ export default function Announcements() {
 
           {/* Eyebrow */}
           <div style={{ fontFamily: "'Cinzel', serif", fontSize: 10, letterSpacing: '4px', fontWeight: 600, color: '#B8941F', marginBottom: 12, textTransform: 'uppercase' }}>
-            DRU AI LEADERSHIP ECOSYSTEM™
+            DRU AI LEADERSHIP ECOSYSTEM
           </div>
 
           {/* Title */}

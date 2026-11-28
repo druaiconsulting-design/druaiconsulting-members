@@ -129,7 +129,7 @@ export function getLevelInfo(points: number, levels: LevelTier[] = getCommunityL
 /** The default/floor tier name — used as the fallback when a profile has no level yet. */
 export const DEFAULT_LEVEL_NAME = 'Connected'
 
-// ── DRU AI Transformation Pathway™ stages — standalone, paid progression ──────
+// ── DRU AI Transformation Pathway stages — standalone, paid progression ──────
 // (Gap Signal itself only ever renders in the admin app, but MemberProfile.tsx
 // is bundled identically into both repos, so these exports live here too.)
 export const PATHWAY_STAGES = ['Discover', 'Diagnose', 'Design', 'Deploy', 'Dominate'] as const

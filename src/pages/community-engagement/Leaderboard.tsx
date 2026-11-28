@@ -251,7 +251,7 @@ export default function Leaderboard() {
         {/* Header */}
         <div style={{ marginBottom: '28px' }}>
           <div style={{ color: '#B8941F', fontFamily: "'Cinzel', serif", fontSize: '10px', letterSpacing: '3px', fontWeight: '600', marginBottom: '8px' }}>
-            DRU AI LEADERSHIP ECOSYSTEM™
+            DRU AI LEADERSHIP ECOSYSTEM
           </div>
           <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
             <div>
