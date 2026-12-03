@@ -430,14 +430,14 @@ export default function TopNav({ currentPath, sidebarCollapsed, onToggleSidebar 
           style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '0 4px', display: 'flex', alignItems: 'center', flexShrink: 0 }}
         >
           <img
-            src="/new-dru-clear-transparent-logo.png"
-            alt="DRU CLEAR™"
+            src="/dru-ai-consulting-ribbon-transparent-logo.png"
+            alt="DRU AI Consulting"
             className="dru-members-logo-full"
-            style={{ height: 100, width: 'auto', objectFit: 'contain', display: 'block' }}
+            style={{ height: 88, width: 'auto', objectFit: 'contain', display: 'block' }}
           />
           <img
             src="/dru-shield-icon.png"
-            alt="DRU CLEAR™"
+            alt="DRU AI Consulting"
             className="dru-members-logo-shield"
             style={{
               width: 52,

@@ -81,28 +81,11 @@ export default function Login() {
       alignItems: 'center', justifyContent: 'center',
       padding: '40px 16px',
     }}>
-      {/* Phones: extra room at the top so the company name never touches the heading */}
-      <style>{`@media (max-width: 600px) { .dru-login-root { padding-top: 84px !important; } }`}</style>
-
-      {/* Company name, top-left corner (stands in until the logo is ready) */}
-      <div style={{
-        position: 'absolute', top: 24, left: 32,
-        fontFamily: "'Playfair Display', Georgia, serif",
-        fontSize: 'clamp(24px, 5vw, 36px)',
-        fontWeight: 700,
-        color: '#D4AF37',
-        letterSpacing: '0.02em',
-        lineHeight: 1.1,
-        whiteSpace: 'nowrap',
-      }}>
-        DRU AI Consulting
-      </div>
-
       {/* Logo */}
       <div style={{ marginBottom: 28, textAlign: 'center' }}>
         <img
-          src="/dru-clear-logo.png"
-          alt="DRU CLEAR™"
+          src="/dru-ai-consulting-transparent-logo.png"
+          alt="DRU AI Consulting"
           style={{ height: 120, width: 'auto' }}
           onError={(e) => { (e.target as HTMLImageElement).style.display = 'none' }}
         />
