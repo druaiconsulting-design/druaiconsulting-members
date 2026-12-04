@@ -259,7 +259,7 @@ async function pollRendering(): Promise<{ rendered: number; failed: number }> {
 // Runs after DeAnna approves a travis_video_production card in the Hub.
 // Finds rendered rows whose preview card has been approved, uploads to Bunny,
 // updates the approval card with the Bunny URL, then fires the social publisher.
-async function bankApproved(): Promise<{ banked: number; errors: string[] }> {
+async function bankApproved(timerSecret?: string): Promise<{ banked: number; errors: string[] }> {
   const errors: string[] = [];
 
   // Find rows waiting for approval (status=rendered, preview card linked)
@@ -303,9 +303,10 @@ async function bankApproved(): Promise<{ banked: number; errors: string[] }> {
     // Travis calls the admin app directly (server-to-server, no CORS restriction)
     const content = card.linkedin_content || row.linkedin_content || "";
     try {
+      // The publisher accepts this call when it carries the timer's private password (Dec 4, 2026).
       const res = await fetch("https://app.druaiconsulting.com/api/social-publisher", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...(timerSecret ? { "x-cron-secret": timerSecret } : {}) },
         body: JSON.stringify({
           content,
           platform: card.platform || "LinkedIn",
@@ -377,7 +378,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   try {
     const phase1 = await pollRendering();   // HeyGen done → preview card in Hub
-    const phase3 = await bankApproved();    // Approved preview cards → Bunny → Make.com
+    const phase3 = await bankApproved(incomingSecret);    // Approved preview cards → Bunny → Make.com
     const phase2 = await submitApproved();  // New approved scripts → HeyGen submit
     return res.status(200).json({
       ok: true,
