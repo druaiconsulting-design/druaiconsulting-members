@@ -2,13 +2,13 @@
 // Travis Wealthy — Executive Producer, Video Production
 //
 // The pipe: approved video_script card → HeyGen render → preview card in the
-// Intelligence Hub → DeAnna's Approve + Upload copies the video to Bunny 677927.
+// Intelligence Hub. DeAnna's Approve + Upload on that card is handled by the app
+// (dru-clear-app api/hub-travis-video.ts): Video Que, then the Social library in Bunny.
 // Posting is DeAnna's own step.
 //
 // Runs every 5 min via pg_cron. Each run:
 //   PHASE 1 — poll all `rendering` rows at HeyGen; completed ones get a preview
 //             approval card (category 'travis_video_production').
-//   PHASE 3 — preview cards DeAnna approved are copied to Bunny.
 //   PHASE 2 — pick up newly approved `video_script` cards (any studio agent),
 //             check the render spend cap, submit to HeyGen (max 2 per run).
 //
@@ -28,8 +28,6 @@
 //
 // ENV (members Vercel project):
 //   HEYGEN_API_KEY          — HeyGen API wallet key                     [set ✅]
-//   BUNNY_SOCIAL_API_KEY           — library 677927 API key (upload AccessKey)
-//   BUNNY_SOCIAL_CDN_KEY           — 677927 CDN hostname, e.g. vz-xxxxxxxx-xxx.b-cdn.net
 //   HEYGEN_AVATAR_ID        — default avatar/look id (per-card override supported)
 //   HEYGEN_VOICE_ID         — default voice id       (per-card override supported)
 //   HEYGEN_AVATAR_TYPE      — no longer needed. In v3 a photo avatar is an avatar_id too:
@@ -40,7 +38,6 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 export const config = { maxDuration: 300 };
 
-const BUNNY_SOCIAL_LIBRARY_ID = "677927";
 const RENDER_COST_ESTIMATE = 3.0;   // ~45s at ~$4/min — mirrors CHAIN_COST_ESTIMATE pattern
 const MAX_SUBMITS_PER_RUN = 2;      // batch guard; also respects HeyGen's 10-concurrent cap
 const HEYGEN_BASE = "https://api.heygen.com";
@@ -147,40 +144,6 @@ async function heygenStatus(videoId: string): Promise<{ status: string; videoUrl
   return { status: s }; // pending / processing
 }
 
-// ── Bunny: create video object in 677927, stream the MP4 in ─────────────────
-async function bankToBunny(title: string, sourceUrl: string): Promise<{ bunnyVideoId?: string; playUrl?: string; error?: string }> {
-  const apiKey = process.env.BUNNY_SOCIAL_API_KEY;
-  const cdnKey = process.env.BUNNY_SOCIAL_CDN_KEY;
-  if (!apiKey) return { error: "BUNNY_SOCIAL_API_KEY not set" };
-  if (!cdnKey) return { error: "BUNNY_SOCIAL_CDN_KEY not set" };
-
-  const createRes = await fetch(`https://video.bunnycdn.com/library/${BUNNY_SOCIAL_LIBRARY_ID}/videos`, {
-    method: "POST",
-    headers: { AccessKey: apiKey, "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify({ title }),
-  });
-  if (!createRes.ok) return { error: `Bunny create ${createRes.status}: ${(await createRes.text()).slice(0, 300)}` };
-  const created: any = await createRes.json();
-  const guid = created?.guid;
-  if (!guid) return { error: "Bunny create returned no guid" };
-
-  const source = await fetch(sourceUrl);
-  if (!source.ok || !source.body) return { error: `Fetch render MP4 failed: ${source.status}` };
-
-  const uploadRes = await fetch(`https://video.bunnycdn.com/library/${BUNNY_SOCIAL_LIBRARY_ID}/videos/${guid}`, {
-    method: "PUT",
-    headers: { AccessKey: apiKey },
-    body: source.body as any,
-    // Required in Node 18+ when streaming a request body
-    // @ts-ignore
-    duplex: "half",
-  });
-  if (!uploadRes.ok) return { error: `Bunny upload ${uploadRes.status}: ${(await uploadRes.text()).slice(0, 300)}` };
-
-  const host = cdnKey.replace(/^https?:\/\//, "").replace(/\/$/, "");
-  return { bunnyVideoId: guid, playUrl: `https://${host}/${guid}/play_720p.mp4` };
-}
-
 // ── Preview card: the video comes back to DeAnna's Intelligence Hub ─────────
 // Returns the new approval card UUID so we can store it as preview_approval_id,
 // or null if the insert failed.
@@ -225,8 +188,7 @@ function parseCreative(raw: string): { script: string; treatment: string | null;
 
 // ── PHASE 1: complete in-flight renders ─────────────────────────────────────
 // When HeyGen finishes: save the HeyGen URL, create a preview card in the Hub
-// for DeAnna to watch and approve. Do NOT touch Bunny yet — that happens in
-// Phase 3 after she approves.
+// for DeAnna to watch and approve. Approve + Upload on that card is handled by the app.
 async function pollRendering(): Promise<{ rendered: number; failed: number }> {
   const rendering = await sbGet(`travis_video_production?status=eq.rendering&order=created_at.asc&limit=10`);
   let rendered = 0, failed = 0;
@@ -243,7 +205,7 @@ async function pollRendering(): Promise<{ rendered: number; failed: number }> {
       });
       // Step 2: create the preview card so DeAnna can watch it in the Hub
       const previewId = await createPreviewCard(row, st.videoUrl);
-      // Step 3: link the preview card back to this row so Phase 3 can find it
+      // Step 3: link the preview card back to this row so Approve + Upload can find it
       if (previewId) {
         await sbPatch(`travis_video_production?id=eq.${row.id}`, { preview_approval_id: previewId });
       }
@@ -255,54 +217,6 @@ async function pollRendering(): Promise<{ rendered: number; failed: number }> {
     // pending/processing → leave as rendering; next run checks again
   }
   return { rendered, failed };
-}
-
-// ── PHASE 3: bank approved videos to Bunny ──────────────────────────────────
-// Runs after DeAnna approves a travis_video_production card in the Hub.
-// Finds rendered rows whose preview card has been approved, uploads to Bunny,
-// and updates the approval card with the Bunny URL.
-async function bankApproved(): Promise<{ banked: number; errors: string[] }> {
-  const errors: string[] = [];
-
-  // Find rows waiting for approval (status=rendered, preview card linked)
-  const pending = await sbGet(
-    `travis_video_production?status=eq.rendered&preview_approval_id=not.is.null&order=created_at.asc&limit=5&select=id,title,heygen_video_url,preview_approval_id`
-  );
-  if (!pending.length) return { banked: 0, errors };
-
-  let banked = 0;
-  for (const row of pending) {
-    if (!row.heygen_video_url || !row.preview_approval_id) continue;
-
-    // Check if DeAnna has approved the preview card
-    const cards = await sbGet(
-      `approvals?id=eq.${row.preview_approval_id}&status=eq.approved&select=id`
-    );
-    if (!cards.length) continue; // Not approved yet — skip, check again next run
-
-    // Upload to Bunny now that she's approved
-    const bank = await bankToBunny(row.title || `DRU video ${row.id.slice(0, 8)}`, row.heygen_video_url);
-    if (!bank.playUrl) {
-      await sbPatch(`travis_video_production?id=eq.${row.id}`, { error_detail: bank.error ?? "bank failed" });
-      errors.push(`Bunny upload failed for ${row.id}: ${bank.error}`);
-      continue;
-    }
-
-    // Update production row with final Bunny URL
-    await sbPatch(`travis_video_production?id=eq.${row.id}`, {
-      status: "banked",
-      bunny_video_id: bank.bunnyVideoId,
-      video_url: bank.playUrl,
-    });
-
-    // Update the approval card so it carries the Bunny URL (not the expired HeyGen URL)
-    await sbPatch(`approvals?id=eq.${row.preview_approval_id}`, {
-      video_url: bank.playUrl,
-    });
-
-    banked++;
-  }
-  return { banked, errors };
 }
 
 // ── PHASE 2: submit newly approved scripts ───────────────────────────────────
@@ -357,14 +271,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   try {
     const phase1 = await pollRendering();   // HeyGen done → preview card in Hub
-    const phase3 = await bankApproved();    // Approved preview cards → Bunny
     const phase2 = await submitApproved();  // New approved scripts → HeyGen submit
     return res.status(200).json({
       ok: true,
       previews_created: phase1.rendered, render_failed: phase1.failed,
-      banked: phase3.banked,
       submitted: phase2.submitted, cap_reached: phase2.capped,
-      errors: [...phase3.errors, ...phase2.errors].length ? [...phase3.errors, ...phase2.errors] : undefined,
+      errors: phase2.errors.length ? phase2.errors : undefined,
     });
   } catch (e: any) {
     console.error("[travis-render]", e);
