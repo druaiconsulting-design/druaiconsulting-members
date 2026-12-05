@@ -10,15 +10,22 @@
 //   PHASE 1 — poll all `rendering` rows at HeyGen; completed ones get a preview
 //             approval card (category 'travis_video_production').
 //   PHASE 2 — take the oldest scripts waiting in Travis's line (status 'waiting', placed there by
-//             dru-clear-app api/hub-send-to-travis.ts), check the render spend cap, submit to
-//             HeyGen (max 2 per run). Scripts over the cap stay in line for a later day.
+//             dru-clear-app api/hub-send-to-travis.ts), check the daily render limit, submit to
+//             HeyGen (max 2 per run). Scripts over today's limit stay in line for a later day.
 //
 // Face and voice (Dec 5, 2026): DeAnna picks both each time she presses Send to Travis. They ride in
-// render_settings.face { kind:'twin'|'photo', name, photo_url } and
+// render_settings.face { kind:'twin'|'photo', name, photo_url, photo_path } and
 // render_settings.voice { source:'heygen'|'elevenlabs', id, name }.
 //   twin  → her HeyGen avatar (HEYGEN_AVATAR_LOOK_ID)
-//   photo → that person's photo, animated by HeyGen
+//   photo → that person's photo, animated by HeyGen. One of her My Looks pictures arrives as
+//           photo_path (private studio-media storage) and HeyGen gets a one-hour link to it.
 //   elevenlabs → ElevenLabs reads the script first and the face speaks to that recording
+//
+// Engine: HeyGen Avatar 6 Turbo at 1080p for every face. Her Movement box arrives as
+// render_settings.movement and goes to HeyGen as motion_prompt (gestures, expression, posture).
+//
+// Daily limit: render_spend_cap, one row per UTC day (default $10). Each video is estimated from its
+// script length (about 2.3 spoken words a second, $0.05 a second). A video HeyGen refuses is given back.
 //
 // Creative range: `treatment` is free-form direction; `render_settings` (jsonb)
 // carries per-video look/wardrobe/brand-kit background/orientation overrides.
@@ -27,8 +34,8 @@
 // HeyGen API: v3 (POST /v3/videos, GET /v3/videos/{id}). HeyGen's v1/v2 endpoints reached
 // end of support on Oct 31, 2026. render_settings keys read here:
 //   aspect_ratio               — '9:16' (default), '16:9', '1:1', '4:5', '5:4'
-//   resolution                 — '720p' (default) or '1080p'
-//   width, height              — older pixel overrides; mapped to the nearest aspect ratio + resolution
+//   width, height              — older pixel overrides; mapped to the nearest aspect ratio
+//   movement                   — her Movement box, up to 1,200 characters
 //   voice_speed                — 0.5 to 1.5
 //   background                 — { type:'color', value:'#0A2342' } or { type:'image', url:'...' }
 //   title                      — shown in the HeyGen dashboard
@@ -47,7 +54,14 @@ import { elevenKey, elevenSpeak, ELEVEN_MAX_CHARS } from "./_lib/elevenlabs.js";
 
 export const config = { maxDuration: 300 };
 
-const RENDER_COST_ESTIMATE = 3.0;   // ~45s at ~$4/min — mirrors CHAIN_COST_ESTIMATE pattern
+const HEYGEN_ENGINE = "heygen-avatar-6-turbo";
+const HEYGEN_RESOLUTION = "1080p";
+// Keep these three in step with dru-clear-app api/_lib/travisLine.ts, which shows her the estimate.
+const COST_PER_SECOND = 0.05;       // HeyGen's listed Avatar 6 Turbo price at 1080p
+const WORDS_PER_SECOND = 2.3;       // average speaking pace, used to estimate length from the script
+const DEFAULT_DAILY_LIMIT = 10;
+const MOVEMENT_MAX = 1200;
+const LOOKS_BUCKET = "studio-media";
 const MAX_SUBMITS_PER_RUN = 2;      // batch guard; also respects HeyGen's 10-concurrent cap
 const HEYGEN_BASE = "https://api.heygen.com";
 
@@ -86,25 +100,34 @@ async function sbTake(path: string, body: unknown): Promise<boolean> {
   return Array.isArray(rows) && rows.length > 0;
 }
 
-// ── Render spend cap — mirrors daily_spend_cap pattern in twin-command.ts ───
-async function checkAndReserveSpend(): Promise<{ ok: boolean; totalSpent?: number; cap?: number }> {
-  const today = new Date().toISOString().slice(0, 10);
-  await sbPost("render_spend_cap?on_conflict=spend_date", { spend_date: today }, "resolution=ignore-duplicates,return=minimal");
-  const rows = await sbGet(`render_spend_cap?spend_date=eq.${today}&select=total_spent,cap_amount`);
-  const row = rows[0] ?? { total_spent: 0, cap_amount: 5.0 };
-  if (Number(row.total_spent) + RENDER_COST_ESTIMATE > Number(row.cap_amount)) {
-    return { ok: false, totalSpent: Number(row.total_spent), cap: Number(row.cap_amount) };
-  }
-  await sbPatch(`render_spend_cap?spend_date=eq.${today}`, { total_spent: Number(row.total_spent) + RENDER_COST_ESTIMATE });
-  return { ok: true };
+// ── Daily render limit — mirrors daily_spend_cap pattern in twin-command.ts ──
+const cents = (n: number) => Math.round(n * 100) / 100;
+
+function estimateRender(script: string, speed?: unknown): { seconds: number; cost: number } {
+  const words = script.trim().split(/\s+/).filter(Boolean).length;
+  const pace = Number(speed) > 0 ? Number(speed) : 1;
+  const seconds = words / WORDS_PER_SECOND / pace;
+  return { seconds, cost: cents(seconds * COST_PER_SECOND) };
 }
 
-// Gives the reserved amount back when a video stopped before HeyGen was asked to make it.
-async function releaseSpend(): Promise<void> {
-  const today = new Date().toISOString().slice(0, 10);
-  const rows = await sbGet(`render_spend_cap?spend_date=eq.${today}&select=total_spent`);
+// Sets today's amount aside before HeyGen is asked. `cap` comes back whenever today's row could be read.
+async function checkAndReserveSpend(cost: number): Promise<{ ok: boolean; date: string; cap?: number }> {
+  const date = new Date().toISOString().slice(0, 10);
+  await sbPost("render_spend_cap?on_conflict=spend_date", { spend_date: date, cap_amount: DEFAULT_DAILY_LIMIT }, "resolution=ignore-duplicates,return=minimal");
+  const row = (await sbGet(`render_spend_cap?spend_date=eq.${date}&select=total_spent,cap_amount`))[0];
+  if (!row) return { ok: false, date }; // nothing is sent when the limit cannot be checked
+  const cap = Number(row.cap_amount);
+  const total = cents(Number(row.total_spent) + cost);
+  if (total > cap) return { ok: false, date, cap };
+  const saved = await sbPatch(`render_spend_cap?spend_date=eq.${date}`, { total_spent: total });
+  return { ok: saved, date, cap: saved ? cap : undefined };
+}
+
+// Gives an amount back to the day it was set aside, when no video came of it.
+async function releaseSpend(date: string, cost: number): Promise<void> {
+  const rows = await sbGet(`render_spend_cap?spend_date=eq.${date}&select=total_spent`);
   if (!rows[0]) return;
-  await sbPatch(`render_spend_cap?spend_date=eq.${today}`, { total_spent: Math.max(0, Number(rows[0].total_spent) - RENDER_COST_ESTIMATE) });
+  await sbPatch(`render_spend_cap?spend_date=eq.${date}`, { total_spent: Math.max(0, cents(Number(rows[0].total_spent) - cost)) });
 }
 
 // ── HeyGen ───────────────────────────────────────────────────────────────────
@@ -116,19 +139,41 @@ function heygenHeaders() {
 
 const ASPECT_RATIOS: Record<string, number> = { "9:16": 9 / 16, "16:9": 16 / 9, "1:1": 1, "4:5": 4 / 5, "5:4": 5 / 4 };
 
-// v3 sets size by aspect ratio + resolution. Older render_settings used pixel width/height;
-// those are mapped to the closest aspect ratio and a resolution tier.
-function sizeFromSettings(settings: Record<string, any>): { aspect_ratio: string; resolution: string } {
+// v3 sets size by aspect ratio. Older render_settings used pixel width/height; those are mapped
+// to the closest aspect ratio.
+function aspectFromSettings(settings: Record<string, any>): string {
   let aspect = typeof settings.aspect_ratio === "string" && ASPECT_RATIOS[settings.aspect_ratio] ? settings.aspect_ratio : "";
   const w = Number(settings.width), h = Number(settings.height);
   if (!aspect && w > 0 && h > 0) {
     const r = w / h;
     aspect = Object.keys(ASPECT_RATIOS).sort((a, b) => Math.abs(ASPECT_RATIOS[a] - r) - Math.abs(ASPECT_RATIOS[b] - r))[0];
   }
-  if (!aspect) aspect = "9:16"; // default vertical (Reels/Shorts)
-  let resolution = settings.resolution === "1080p" || settings.resolution === "720p" ? settings.resolution : "";
-  if (!resolution && w > 0 && h > 0) resolution = Math.max(w, h) >= 1920 ? "1080p" : "720p";
-  return { aspect_ratio: aspect, resolution: resolution || "720p" };
+  return aspect || "9:16"; // default vertical (Reels/Shorts)
+}
+
+// A one-hour link to one of her My Looks pictures, made only when that look is being sent.
+async function lookLink(path: string): Promise<string | null> {
+  const { url, headers } = sb();
+  const encoded = path.split("/").map(encodeURIComponent).join("/");
+  const res = await fetch(`${url}/storage/v1/object/sign/${LOOKS_BUCKET}/${encoded}`, { method: "POST", headers, body: JSON.stringify({ expiresIn: 3600 }) });
+  if (!res.ok) { console.error(`[sb sign ${path}] ${res.status} ${await res.text()}`); return null; }
+  const data: any = await res.json().catch(() => ({}));
+  return data?.signedURL ? `${url}/storage/v1${data.signedURL}` : null;
+}
+
+// Her twin: HeyGen lists the engines each avatar look allows. When it lists them and Turbo is missing,
+// Travis stops and says so. When the list cannot be read, HeyGen decides at submit.
+async function twinWithoutTurbo(avatarId: string): Promise<string | null> {
+  try {
+    const res = await fetch(`${HEYGEN_BASE}/v3/avatars/looks/${encodeURIComponent(avatarId)}`, { headers: heygenHeaders() });
+    if (!res.ok) return null;
+    const data: any = await res.json();
+    const engines = data?.data?.supported_api_engines;
+    if (!Array.isArray(engines) || engines.length === 0 || engines.includes(HEYGEN_ENGINE)) return null;
+    return `HeyGen does not allow Avatar 6 Turbo on your twin. It allows: ${engines.join(", ")}.`;
+  } catch {
+    return null;
+  }
 }
 
 // ElevenLabs recording → HeyGen's file storage, so the face can speak to it.
@@ -149,26 +194,29 @@ async function recordVoice(script: string, voiceId: string): Promise<{ assetId?:
 }
 
 // Builds HeyGen's request from the face and voice DeAnna picked. `audioAssetId` is set for an
-// ElevenLabs voice; otherwise HeyGen reads the script in her saved HeyGen voice.
-function heygenRequest(script: string, settings: Record<string, any>, audioAssetId?: string): { body?: Record<string, any>; error?: string } {
+// ElevenLabs voice; otherwise HeyGen reads the script in her saved HeyGen voice. `photoUrl` is the
+// picture for a photo face.
+function heygenRequest(script: string, settings: Record<string, any>, photoUrl: string | null, audioAssetId?: string): Record<string, any> {
   const { face, voice } = settings;
-  const { aspect_ratio, resolution } = sizeFromSettings(settings);
   const speech: Record<string, any> = audioAssetId ? { audio_asset_id: audioAssetId } : { voice_id: voice.id, script };
   if (!audioAssetId && settings.voice_speed) speech.voice_settings = { speed: Number(settings.voice_speed) };
-  const title = settings.title ? { title: settings.title } : {};
-
+  const common: Record<string, any> = {
+    ...speech,
+    aspect_ratio: aspectFromSettings(settings),
+    resolution: HEYGEN_RESOLUTION,
+    engine: { type: HEYGEN_ENGINE },
+    ...(settings.movement ? { motion_prompt: settings.movement } : {}),
+    ...(settings.title ? { title: settings.title } : {}),
+  };
   if (face.kind === "twin") {
-    const avatarId = process.env.HEYGEN_AVATAR_LOOK_ID;
-    if (!avatarId) return { error: "HEYGEN_AVATAR_LOOK_ID is not set, so Travis has no twin avatar." };
-    const body: Record<string, any> = { type: "avatar", avatar_id: avatarId, ...speech, aspect_ratio, resolution, ...title };
+    const body: Record<string, any> = { type: "avatar", avatar_id: process.env.HEYGEN_AVATAR_LOOK_ID, ...common };
     // Brand kit background: render_settings.background = { type:'color', value:'#0A2342' }
     // or { type:'image', url:'...' } — v3 takes the same shape, so it rides straight through.
     if (settings.background) body.background = settings.background;
-    return { body };
+    return body;
   }
-  if (!face.photo_url) return { error: `No photo is saved for ${face.name || "that face"}.` };
-  // Same request shape as Travis's Videos in the Video Hub.
-  return { body: { type: "image", image: { type: "url", url: face.photo_url }, ...speech, aspect_ratio, ...title } };
+  // The outfit and background come from the picture.
+  return { type: "image", image: { type: "url", url: photoUrl }, ...common };
 }
 
 async function heygenSubmit(body: Record<string, any>): Promise<{ videoId?: string; error?: string }> {
@@ -265,8 +313,13 @@ async function pollRendering(): Promise<{ rendered: number; failed: number }> {
       }
       rendered++;
     } else if (st.status === "failed") {
-      await sbPatch(`travis_video_production?id=eq.${row.id}`, { status: "failed", error_detail: st.error ?? "render failed" });
-      failed++;
+      // Only the run that marks it failed gives the amount back, so it is never given back twice.
+      const marked = await sbTake(`travis_video_production?id=eq.${row.id}&status=eq.rendering`, { status: "failed", error_detail: st.error ?? "render failed" });
+      if (marked) {
+        const date = row.render_settings?.spend_date;
+        if (date && Number(row.estimated_cost) > 0) await releaseSpend(date, Number(row.estimated_cost));
+        failed++;
+      }
     }
     // pending/processing → leave as rendering; next run checks again
   }
@@ -300,27 +353,47 @@ async function submitWaiting(): Promise<{ submitted: number; capped: boolean; er
       continue;
     }
 
-    const spend = await checkAndReserveSpend();
-    if (!spend.ok) { capped = true; break; }
+    const { script, treatment, settings: fromCard } = parseCreative(card.edited_output || card.output || "");
+    const picked = row.render_settings || {};
+    const { seconds, cost } = estimateRender(script, picked.voice?.source === "heygen" ? fromCard.voice_speed : 1);
+
+    const spend = await checkAndReserveSpend(cost);
+    if (!spend.ok) {
+      if (spend.cap === undefined) { errors.push("the daily limit could not be checked"); break; }
+      if (cost > spend.cap) { // it can never fit in a day, so it leaves the line instead of holding it up
+        const why = `This script runs about ${Math.round(seconds)} seconds, about $${cost.toFixed(2)}, which is more than the $${spend.cap.toFixed(2)} daily limit.`;
+        await sbTake(`travis_video_production?id=eq.${row.id}&status=eq.waiting`, { status: "failed", error_detail: why });
+        errors.push(why);
+        continue;
+      }
+      capped = true;
+      break;
+    }
 
     // Take the script out of line so two runs never make it twice.
-    const taken = await sbTake(`travis_video_production?id=eq.${row.id}&status=eq.waiting`, { status: "queued", estimated_cost: RENDER_COST_ESTIMATE });
-    if (!taken) { await releaseSpend(); continue; }
+    const marks = { spend_date: spend.date, taken_at: new Date().toISOString() };
+    const taken = await sbTake(`travis_video_production?id=eq.${row.id}&status=eq.waiting`, {
+      status: "queued", estimated_cost: cost, render_settings: { ...picked, ...marks },
+    });
+    if (!taken) { await releaseSpend(spend.date, cost); continue; }
 
-    let askedHeyGen = false;
+    // The amount is given back whenever no video comes of it: a stop here, or a refusal from HeyGen.
+    // It stays set aside only when the connection broke after HeyGen was asked, because HeyGen may have it.
+    let waitingOnHeyGen = false;
     const stop = async (why: string) => {
-      if (!askedHeyGen) await releaseSpend();
+      if (!waitingOnHeyGen) await releaseSpend(spend.date, cost);
       await sbPatch(`travis_video_production?id=eq.${row.id}`, { status: "failed", error_detail: why.slice(0, 400) });
       errors.push(why);
     };
 
     try {
-      const { script, treatment, settings: fromCard } = parseCreative(card.edited_output || card.output || "");
       const title = row.title || card.title || script.split("\n")[0]?.slice(0, 80) || "DRU video";
       // DeAnna's picks come last, so nothing written on the card can replace them.
       const settings: Record<string, any> = {
         ...fromCard, title: fromCard.title || title,
-        face: row.render_settings?.face, voice: row.render_settings?.voice,
+        face: picked.face, voice: picked.voice,
+        movement: String(picked.movement || "").trim().slice(0, MOVEMENT_MAX),
+        ...marks,
       };
       await sbPatch(`travis_video_production?id=eq.${row.id}`, {
         title, script_text: script, treatment, render_settings: settings,
@@ -330,22 +403,37 @@ async function submitWaiting(): Promise<{ submitted: number; capped: boolean; er
       if (!settings.face?.kind || !settings.voice?.id) { await stop("No face or voice was picked for this script."); continue; }
       if (!script.trim()) { await stop("The script is empty."); continue; }
 
+      // The face is checked before any voice is recorded.
+      let photoUrl: string | null = null;
+      if (settings.face.kind === "twin") {
+        const avatarId = process.env.HEYGEN_AVATAR_LOOK_ID;
+        if (!avatarId) { await stop("HEYGEN_AVATAR_LOOK_ID is not set, so Travis has no twin avatar."); continue; }
+        const refusal = await twinWithoutTurbo(avatarId);
+        if (refusal) { await stop(refusal); continue; }
+      } else if (settings.face.photo_path) {
+        photoUrl = await lookLink(settings.face.photo_path);
+        if (!photoUrl) { await stop(`The picture for ${settings.face.name || "that look"} could not be opened. It may have been deleted from My Looks.`); continue; }
+      } else {
+        photoUrl = settings.face.photo_url || null;
+        if (!photoUrl) { await stop(`No photo is saved for ${settings.face.name || "that face"}.`); continue; }
+      }
+
       let assetId: string | undefined;
       if (settings.voice.source === "elevenlabs") {
         const rec = await recordVoice(script, settings.voice.id);
         if (!rec.assetId) { await stop(rec.error ?? "The voice recording failed."); continue; }
         assetId = rec.assetId;
       }
-      const request = heygenRequest(script, settings, assetId);
-      if (!request.body) { await stop(request.error ?? "The HeyGen request could not be built."); continue; }
+      const body = heygenRequest(script, settings, photoUrl, assetId);
 
-      askedHeyGen = true;
-      const sub = await heygenSubmit(request.body);
+      waitingOnHeyGen = true;
+      const sub = await heygenSubmit(body);
       if (sub.videoId) {
         await sbPatch(`travis_video_production?id=eq.${row.id}`, { status: "rendering", heygen_video_id: sub.videoId });
         submitted++;
       } else {
-        await stop(sub.error ?? "submit failed");
+        waitingOnHeyGen = false; // HeyGen answered and refused
+        await stop(sub.error ?? "HeyGen did not start the video.");
       }
     } catch (e: any) {
       await stop(e?.message ?? "submit failed");
