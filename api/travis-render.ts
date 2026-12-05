@@ -16,7 +16,7 @@
 // Face and voice (Dec 5, 2026): DeAnna picks both each time she presses Send to Travis. They ride in
 // render_settings.face { kind:'twin'|'photo', name, photo_url } and
 // render_settings.voice { source:'heygen'|'elevenlabs', id, name }.
-//   twin  → her HeyGen avatar (HEYGEN_AVATAR_ID)
+//   twin  → her HeyGen avatar (HEYGEN_AVATAR_LOOK_ID)
 //   photo → that person's photo, animated by HeyGen
 //   elevenlabs → ElevenLabs reads the script first and the face speaks to that recording
 //
@@ -35,10 +35,10 @@
 //
 // ENV (members Vercel project):
 //   HEYGEN_API_KEY          — HeyGen API wallet key                     [set ✅]
-//   HEYGEN_AVATAR_ID        — the avatar/look id of her AI twin
+//   HEYGEN_AVATAR_LOOK_ID   — the look ID of her AI twin (a Shared variable)
 //   VITE_ELEVENLABS_API_KEY — ElevenLabs key (used when an ElevenLabs voice is picked)
 //   HEYGEN_AVATAR_TYPE      — no longer needed. In v3 a photo avatar is an avatar_id too:
-//                             set HEYGEN_AVATAR_ID to the photo avatar's look ID.
+//                             set HEYGEN_AVATAR_LOOK_ID to the photo avatar's look ID.
 //   CRON_SECRET             — same value as app.cron_secret in Postgres
 //   SUPABASE_SERVICE_ROLE_KEY, VITE_SUPABASE_URL — already present
 
@@ -158,8 +158,8 @@ function heygenRequest(script: string, settings: Record<string, any>, audioAsset
   const title = settings.title ? { title: settings.title } : {};
 
   if (face.kind === "twin") {
-    const avatarId = process.env.HEYGEN_AVATAR_ID;
-    if (!avatarId) return { error: "HEYGEN_AVATAR_ID is not set, so Travis has no twin avatar." };
+    const avatarId = process.env.HEYGEN_AVATAR_LOOK_ID;
+    if (!avatarId) return { error: "HEYGEN_AVATAR_LOOK_ID is not set, so Travis has no twin avatar." };
     const body: Record<string, any> = { type: "avatar", avatar_id: avatarId, ...speech, aspect_ratio, resolution, ...title };
     // Brand kit background: render_settings.background = { type:'color', value:'#0A2342' }
     // or { type:'image', url:'...' } — v3 takes the same shape, so it rides straight through.
@@ -372,7 +372,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       errors: phase2.errors.length ? phase2.errors : undefined,
       // For the scheduled run only: whether Travis can see each connection (yes/no, never the values).
       connections: incomingSecret !== undefined
-        ? { heygen_key: !!process.env.HEYGEN_API_KEY, twin_avatar: !!process.env.HEYGEN_AVATAR_ID, elevenlabs_key: !!elevenKey() }
+        ? { heygen_key: !!process.env.HEYGEN_API_KEY, twin_avatar: !!process.env.HEYGEN_AVATAR_LOOK_ID, elevenlabs_key: !!elevenKey() }
         : undefined,
     });
   } catch (e: any) {
