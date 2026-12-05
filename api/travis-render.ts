@@ -1,12 +1,14 @@
 // api/travis-render.ts  —  MEMBERS REPO (druaiconsulting-members)
 // Travis Wealthy — Executive Producer, Video Production
 //
-// The pipe: approved video_script card → HeyGen render → Bunny 677927 → preview
-// card in the Intelligence Hub → DeAnna's existing Approve + Publish posts via Make.
+// The pipe: approved video_script card → HeyGen render → preview card in the
+// Intelligence Hub → DeAnna's Approve + Upload copies the video to Bunny 677927.
+// Posting is DeAnna's own step.
 //
 // Runs every 5 min via pg_cron. Each run:
-//   PHASE 1 — poll all `rendering` rows at HeyGen; completed ones bank to Bunny
-//             and create the preview approval card (category 'social').
+//   PHASE 1 — poll all `rendering` rows at HeyGen; completed ones get a preview
+//             approval card (category 'travis_video_production').
+//   PHASE 3 — preview cards DeAnna approved are copied to Bunny.
 //   PHASE 2 — pick up newly approved `video_script` cards (any studio agent),
 //             check the render spend cap, submit to HeyGen (max 2 per run).
 //
@@ -255,16 +257,16 @@ async function pollRendering(): Promise<{ rendered: number; failed: number }> {
   return { rendered, failed };
 }
 
-// ── PHASE 3: bank approved videos to Bunny + fire Make.com ──────────────────
+// ── PHASE 3: bank approved videos to Bunny ──────────────────────────────────
 // Runs after DeAnna approves a travis_video_production card in the Hub.
 // Finds rendered rows whose preview card has been approved, uploads to Bunny,
-// updates the approval card with the Bunny URL, then fires the social publisher.
-async function bankApproved(timerSecret?: string): Promise<{ banked: number; errors: string[] }> {
+// and updates the approval card with the Bunny URL.
+async function bankApproved(): Promise<{ banked: number; errors: string[] }> {
   const errors: string[] = [];
 
   // Find rows waiting for approval (status=rendered, preview card linked)
   const pending = await sbGet(
-    `travis_video_production?status=eq.rendered&preview_approval_id=not.is.null&order=created_at.asc&limit=5&select=id,title,heygen_video_url,preview_approval_id,linkedin_content,facebook_content,instagram_caption`
+    `travis_video_production?status=eq.rendered&preview_approval_id=not.is.null&order=created_at.asc&limit=5&select=id,title,heygen_video_url,preview_approval_id`
   );
   if (!pending.length) return { banked: 0, errors };
 
@@ -274,10 +276,9 @@ async function bankApproved(timerSecret?: string): Promise<{ banked: number; err
 
     // Check if DeAnna has approved the preview card
     const cards = await sbGet(
-      `approvals?id=eq.${row.preview_approval_id}&status=eq.approved&select=id,platform,linkedin_content,facebook_content,instagram_caption`
+      `approvals?id=eq.${row.preview_approval_id}&status=eq.approved&select=id`
     );
     if (!cards.length) continue; // Not approved yet — skip, check again next run
-    const card = cards[0];
 
     // Upload to Bunny now that she's approved
     const bank = await bankToBunny(row.title || `DRU video ${row.id.slice(0, 8)}`, row.heygen_video_url);
@@ -299,28 +300,6 @@ async function bankApproved(timerSecret?: string): Promise<{ banked: number; err
       video_url: bank.playUrl,
     });
 
-    // Fire the social publisher — same endpoint the Hub uses
-    // Travis calls the admin app directly (server-to-server, no CORS restriction)
-    const content = card.linkedin_content || row.linkedin_content || "";
-    try {
-      // The publisher accepts this call when it carries the timer's private password (Dec 4, 2026).
-      const res = await fetch("https://app.druaiconsulting.com/api/social-publisher", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...(timerSecret ? { "x-cron-secret": timerSecret } : {}) },
-        body: JSON.stringify({
-          content,
-          platform: card.platform || "LinkedIn",
-          approval_id: card.id,
-          video_url: bank.playUrl,
-        }),
-      });
-      if (!res.ok) errors.push(`social-publisher ${res.status} for ${card.id}`);
-    } catch (e: any) {
-      errors.push(`social-publisher threw for ${card.id}: ${e?.message}`);
-    }
-
-    // Record the post timestamp
-    await sbPatch(`travis_video_production?id=eq.${row.id}`, { posted_at: new Date().toISOString() });
     banked++;
   }
   return { banked, errors };
@@ -378,7 +357,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   try {
     const phase1 = await pollRendering();   // HeyGen done → preview card in Hub
-    const phase3 = await bankApproved(incomingSecret);    // Approved preview cards → Bunny → Make.com
+    const phase3 = await bankApproved();    // Approved preview cards → Bunny
     const phase2 = await submitApproved();  // New approved scripts → HeyGen submit
     return res.status(200).json({
       ok: true,
