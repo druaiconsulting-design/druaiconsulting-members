@@ -21,6 +21,9 @@
 //           photo_path (private studio-media storage) and HeyGen gets a one-hour link to it.
 //   elevenlabs → ElevenLabs reads the script first and the face speaks to that recording
 //
+// Watermark: her logo choice arrives as render_settings.watermark { logo, corner } and is kept on the row.
+// HeyGen is not sent it. The app adds the logo when she presses Approve + Upload.
+//
 // Engine: HeyGen Avatar 6 Turbo at 1080p for every face. Her Movement box arrives as
 // render_settings.movement and goes to HeyGen as motion_prompt (gestures, expression, posture).
 //
@@ -395,6 +398,7 @@ async function submitWaiting(): Promise<{ submitted: number; capped: boolean; er
         ...fromCard, title: fromCard.title || title,
         face: picked.face, voice: picked.voice,
         movement: String(picked.movement || "").trim().slice(0, MOVEMENT_MAX),
+        watermark: picked.watermark,
         ...marks,
       };
       await sbPatch(`travis_video_production?id=eq.${row.id}`, {
