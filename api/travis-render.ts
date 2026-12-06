@@ -269,7 +269,9 @@ async function createPreviewCard(row: any, heygenUrl: string): Promise<string | 
 }
 
 // ── Card parsing: captions + treatment + settings ride the script card ──────
-// Studio agents may append a JSON block: { "treatment": "...", "render_settings": {...} }
+// Studio agents may append a JSON block:
+// { "treatment": "...", "heygen_movement": "...", "higgsfield_direction": "...", "render_settings": {...}, "captions": ... }
+const BLOCK_KEYS = ["treatment", "heygen_movement", "higgsfield_direction", "render_settings", "captions"];
 function parseCreative(raw: string): { script: string; treatment: string | null; settings: Record<string, any> } {
   let script = raw ?? "";
   let treatment: string | null = null;
@@ -278,7 +280,7 @@ function parseCreative(raw: string): { script: string; treatment: string | null;
   if (match) {
     try {
       const parsed = JSON.parse(match[0]);
-      if (parsed && ("treatment" in parsed || "render_settings" in parsed || "captions" in parsed)) {
+      if (parsed && BLOCK_KEYS.some(k => k in parsed)) {
         treatment = typeof parsed.treatment === "string" ? parsed.treatment : null;
         if (parsed.render_settings && typeof parsed.render_settings === "object") settings = parsed.render_settings;
         script = script.slice(0, match.index).trim();
