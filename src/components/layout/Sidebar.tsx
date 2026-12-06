@@ -351,7 +351,7 @@ export default function Sidebar({
             </div>
           )}
           {[
-            { icon: '📋', label: 'Accelerator Weekly PDF', path: '/resources/accelerator-pdf', acceleratorOnly: true },
+            { icon: '📋', label: 'Accelerator Bi-Weekly PDF', path: '/resources/accelerator-pdf', acceleratorOnly: true },
             { icon: '🧰', label: 'AI Arsenal', path: '/resources/ai-arsenal', paidOnly: true },
           ].map((item) => renderItem(item))}
         </div>

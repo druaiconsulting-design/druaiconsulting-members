@@ -30,10 +30,10 @@ function UpgradeGate() {
           📋
         </div>
         <h2 style={{ fontFamily: 'Playfair Display, serif', fontSize: 22, fontWeight: 700, color: '#0A2342', margin: '0 0 10px' }}>
-          The Weekly PDF requires Accelerator Access
+          The Bi-Weekly PDF requires Accelerator Access
         </h2>
         <p style={{ fontFamily: 'Inter, sans-serif', fontSize: 14, color: 'rgba(10,35,66,0.55)', lineHeight: 1.7, margin: '0 0 28px' }}>
-          Each week's leadership deep-dive — with action steps and reflection prompts for the Circle — unlocks the moment you upgrade to Accelerator.
+          Each bi-weekly leadership deep-dive — with action steps and reflection prompts for the Circle — unlocks the moment you upgrade to Accelerator.
         </p>
         <a href={ACCELERATOR_PAYMENT_LINK} target="_blank" rel="noopener noreferrer" style={{
           padding: '13px 22px', background: '#C2185B', color: '#fff', borderRadius: 8,
@@ -142,10 +142,10 @@ export default function AcceleratorWeeklyPDF() {
     <div style={{ padding: isMobile ? '20px 12px' : '36px 24px', maxWidth: 760, margin: '0 auto' }}>
       <div style={{ marginBottom: 24 }}>
         <h1 style={{ fontFamily: 'Playfair Display, serif', fontSize: 26, fontWeight: 700, color: '#0A2342', margin: '0 0 6px' }}>
-          Accelerator Weekly PDF
+          Accelerator Bi-Weekly PDF
         </h1>
         <p style={{ fontFamily: 'Inter, sans-serif', fontSize: 13.5, color: 'rgba(10,35,66,0.55)', margin: 0 }}>
-          Your weekly leadership deep-dive — bring it to the Circle.
+          Your bi-weekly leadership deep-dive — bring it to the Circle.
         </p>
       </div>
 
@@ -157,7 +157,7 @@ export default function AcceleratorWeeklyPDF() {
 
       {!loading && error && (
         <div style={{ padding: '20px', background: '#fdecea', borderRadius: 10, color: '#c62828', fontFamily: 'Inter, sans-serif', fontSize: 13 }}>
-          Couldn't load the weekly PDF right now. Please refresh or check back shortly.
+          Couldn't load the bi-weekly PDF right now. Please refresh or check back shortly.
         </div>
       )}
 
