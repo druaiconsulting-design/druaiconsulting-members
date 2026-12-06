@@ -21,6 +21,10 @@
 //           photo_path (private studio-media storage) and HeyGen gets a one-hour link to it.
 //   elevenlabs → ElevenLabs reads the script first and the face speaks to that recording
 //
+// Captions (Dec 6, 2026): her Captions choice arrives as render_settings.captions ('on' or 'off'). On adds
+// HeyGen's caption setting to the request, so the words are burned into the video. A script sent
+// without the choice has no captions.
+//
 // Watermark: her logo choice arrives as render_settings.watermark { logo, corner } and is kept on the row.
 // HeyGen is not sent it. The app adds the logo when she presses Approve + Upload.
 //
@@ -210,6 +214,9 @@ function heygenRequest(script: string, settings: Record<string, any>, photoUrl: 
     engine: { type: HEYGEN_ENGINE },
     ...(settings.movement ? { motion_prompt: settings.movement } : {}),
     ...(settings.title ? { title: settings.title } : {}),
+    // Captions: HeyGen builds the words from the speech and burns them into the video (default look).
+    // Left out, the video has no words on it.
+    ...(settings.captions === "on" ? { caption: { file_format: "srt", style: "default" } } : {}),
   };
   if (face.kind === "twin") {
     const body: Record<string, any> = { type: "avatar", avatar_id: process.env.HEYGEN_AVATAR_LOOK_ID, ...common };
@@ -399,6 +406,7 @@ async function submitWaiting(): Promise<{ submitted: number; capped: boolean; er
         face: picked.face, voice: picked.voice,
         movement: String(picked.movement || "").trim().slice(0, MOVEMENT_MAX),
         watermark: picked.watermark,
+        captions: picked.captions === "on" ? "on" : "off",
         ...marks,
       };
       await sbPatch(`travis_video_production?id=eq.${row.id}`, {
